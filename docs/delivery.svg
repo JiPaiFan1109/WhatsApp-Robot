@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="412" viewBox="0 0 1080 412" role="img" aria-labelledby="title desc">
+  <title id="title">A signed WhatsApp message and one retry</title>
+  <desc id="desc">The first delivery generates a reply. The retry with the same MessageSid returns empty TwiML. This example uses the local model stub.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
+      <path d="M0 0 6 3 0 6" fill="none" stroke="#7990a4" stroke-width="1.35"/>
+    </marker>
+  </defs>
+  <rect width="1080" height="412" rx="18" fill="#f4f8fb"/>
+  <g font-family="Segoe UI,Arial,Microsoft YaHei,sans-serif" fill="#112d42">
+    <text x="40" y="48" font-weight="700" font-size="24">WhatsApp</text>
+    <text x="1040" y="47" text-anchor="end" font-size="17" fill="#526779">Local replay · simulated model</text>
+    <path d="M40 68H1040" stroke="#d4e1ea"/>
+    <rect x="40" y="100" width="364" height="60" rx="14" fill="white" stroke="#cddce5"/>
+    <text x="59" y="137" font-size="19" lang="zh-CN">请把「周五下午三点开会」翻成英文。</text>
+    <rect x="80" y="188" width="360" height="60" rx="14" fill="#c8f1de"/>
+    <text x="100" y="225" font-size="19">The meeting is at 3 PM on Friday.</text>
+    <text x="40" y="309" font-size="17" fill="#526779">Two requests with the same MessageSid</text>
+    <text x="40" y="355" font-size="26" font-weight="600">1 model call · 1 reply</text>
+    <path d="M480 97V375" stroke="#d4e1ea"/>
+    <g font-family="Consolas,monospace" font-size="18">
+      <rect x="525" y="96" width="510" height="50" rx="9" fill="#12334a"/>
+      <text x="546" y="128" fill="#fff">POST /message</text>
+      <text x="1013" y="128" text-anchor="end" fill="#9ee9cb">Signature verified</text>
+      <path d="M779 146V169H641V195M779 169H914V195" fill="none" stroke="#7990a4" stroke-width="1.8" marker-end="url(#arrow)"/>
+      <path d="M641 169V195" stroke="#7990a4" stroke-width="1.8" marker-end="url(#arrow)"/>
+      <rect x="525" y="201" width="233" height="60" rx="9" fill="#fff" stroke="#cddce5"/>
+      <rect x="797" y="201" width="238" height="60" rx="9" fill="#fff" stroke="#cddce5"/>
+      <text x="641" y="238" text-anchor="middle">First delivery</text>
+      <text x="916" y="238" text-anchor="middle">Duplicate SID</text>
+      <path d="M641 261V296M916 261V296" fill="none" stroke="#7990a4" stroke-width="1.8" marker-end="url(#arrow)"/>
+      <path d="M641 261V296" stroke="#7990a4" stroke-width="1.8" marker-end="url(#arrow)"/>
+      <rect x="525" y="303" width="233" height="70" rx="9" fill="#d7f4e8"/>
+      <rect x="797" y="303" width="238" height="70" rx="9" fill="#e3ebf2"/>
+      <text x="641" y="332" text-anchor="middle" fill="#126249" font-weight="bold">Generate reply</text>
+      <text x="641" y="356" text-anchor="middle" fill="#126249" font-size="16">&lt;Message&gt;…&lt;/Message&gt;</text>
+      <text x="916" y="332" text-anchor="middle" font-weight="bold">Skip model</text>
+      <text x="916" y="356" text-anchor="middle" font-size="16">&lt;Response /&gt;</text>
+    </g>
+  </g>
+</svg>

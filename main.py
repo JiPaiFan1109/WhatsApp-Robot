@@ -1,62 +1,122 @@
-# Third-party imports
-from openai import OpenAI
-from fastapi import FastAPI, Form, Depends
-from decouple import config
+"""Twilio WhatsApp webhook. Run the offline path with python demo.py."""
+
+import logging
+import re
+from collections.abc import Callable
+from contextlib import asynccontextmanager
+from urllib.parse import parse_qsl
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from openai import OpenAIError
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+from twilio.request_validator import RequestValidator
 
-# Internal imports
-from models import Conversation, SessionLocal
-from utils import send_message, logger
+from models import Inbox
+from utils import OpenAIReply, Settings, clean_reply, twiml
+
+log = logging.getLogger(__name__)
+MAX_FORM_BYTES = 64 * 1024
 
 
-app = FastAPI()
-# Set up the OpenAI API client
-client = OpenAI(api_key=config("OPENAI_API_KEY"))
-whatsapp_number = config("TO_NUMBER")
-
-# Dependency
-def get_db():
+async def signed_form(request: Request, settings: Settings) -> dict[str, str]:
+    signature = request.headers.get("X-Twilio-Signature", "")
+    if not signature or not signature.isascii() or request.url.query:
+        raise HTTPException(403, "Invalid signature")
+    mime_type = request.headers.get("content-type", "").split(";")[0].strip()
+    if mime_type.lower() != "application/x-www-form-urlencoded":
+        raise HTTPException(415, "Expected form data")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > MAX_FORM_BYTES:
+            raise HTTPException(413, "Form too large")
+        raw.extend(chunk)
     try:
-        db = SessionLocal()
-        yield db
-    finally:
-        db.close()
+        fields = parse_qsl(
+            raw.decode("utf-8"),
+            keep_blank_values=True,
+            errors="strict",
+            strict_parsing=True,
+            max_num_fields=128,
+        )
+    except ValueError:
+        raise HTTPException(400, "Malformed form") from None
+    data = dict(fields)
+    if len(data) != len(fields):
+        raise HTTPException(400, "Ambiguous form")
+    validator = RequestValidator(settings.auth_token)
+    if not validator.validate(settings.webhook_url, data, signature):
+        raise HTTPException(403, "Invalid signature")
+    return data
 
-@app.post("/message")
-async def reply(Body: str = Form(),
-                db: Session = Depends(get_db)
-                ):
-    # Call the OpenAI API to generate text with GPT-3.5
-    response = client.chat.completions.create(
-        model="gpt-4o-mini",  # 使用新接口推荐的模型，比如 gpt-3.5-turbo 或 gpt-4
-        messages=[
-            {"role": "system", "content": "You are a helpful assistant."},  # 系统消息，用来设定模型角色
-            {"role": "user", "content": Body}  # 用户输入的内容
-        ],
-        max_tokens=200,
-        n=1,
-        stop=None,
-        temperature=0.5,
-    )
 
-    # The generated text
-    chat_response = response.choices[0].message.content.strip()
+def process(data: dict[str, str], inbox: Inbox, generate: Callable[[str], str]) -> str:
+    sid = data.get("MessageSid", "")
+    sender = data.get("From", "")
+    message = data.get("Body", "").strip()
+    if not re.fullmatch(r"(SM|MM)[0-9a-fA-F]{32}", sid) or not re.fullmatch(
+        r"whatsapp:\+[1-9][0-9]{6,14}", sender
+    ):
+        raise HTTPException(400, "Expected a WhatsApp sender and MessageSid")
+    if not message:
+        return twiml()  # Media-only messages are acknowledged without a model call.
+    if len(message) > 4096 or "\0" in message:
+        raise HTTPException(400, "Invalid message text")
 
-    # Store the conversation in the database
+    owner = inbox.claim(sid)
+    if not owner:
+        return twiml()
     try:
-        conversation = Conversation(
-            sender=whatsapp_number,
-            message=Body,
-            response=chat_response
+        reply = clean_reply(generate(message))
+        if not reply:
+            raise ValueError("Empty model response")
+        xml = twiml(reply)
+    except (OpenAIError, TimeoutError, ValueError, IndexError):
+        inbox.release(sid, owner)
+        log.warning("Reply generation failed")
+        raise HTTPException(503, "Reply temporarily unavailable") from None
+
+    if inbox.complete(sid, owner, sender, message, reply):
+        return xml
+    return twiml()  # A different worker took over the expired lease.
+
+
+def create_app(
+    settings: Settings | None = None,
+    generate: Callable[[str], str] | None = None,
+) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        config = settings or Settings.load()
+        inbox = Inbox(config.database_url, config.save_conversations)
+        provider = None
+        try:
+            inbox.initialize()
+            provider = OpenAIReply(config) if generate is None else None
+            app.state.settings = config
+            app.state.inbox = inbox
+            app.state.generate = provider if provider is not None else generate
+            yield
+        finally:
+            if provider is not None:
+                provider.close()
+            inbox.engine.dispose()
+
+    app = FastAPI(title="WhatsApp Robot", lifespan=lifespan)
+
+    @app.post("/message", response_class=Response)
+    async def reply(request: Request):
+        data = await signed_form(request, app.state.settings)
+        try:
+            xml = await run_in_threadpool(
+                process, data, app.state.inbox, app.state.generate
             )
-        # db.add(conversation)
-        # db.commit()
-        logger.info(f"Conversation #{conversation.id} stored in database")
-    # except:
-    #     None
-    except SQLAlchemyError as e:
-        db.rollback()
-        logger.error(f"Error storing conversation in database: {e}")
-    send_message(whatsapp_number, chat_response)
-    return ""
+        except SQLAlchemyError:
+            log.error("Message storage unavailable")
+            raise HTTPException(503, "Storage temporarily unavailable") from None
+        return Response(content=xml, media_type="application/xml")
+
+    return app
+
+
+app = create_app()
